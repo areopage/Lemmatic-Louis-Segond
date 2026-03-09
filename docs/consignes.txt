@@ -1,0 +1,172 @@
+CONSIGNES TESSERA - SESSION DU 2026-03-08
+
+==================================================
+1) RESUME SUCCINCT
+==================================================
+
+- Pipeline FR LSG en place et integre dans Tessera.
+- Encodage UTF-8 de Tessera_v9d.html restaure (plus de double-encodage type "Ã...").
+- Dictionnaire FR normalise de facon GENERIQUE (pas de rustine mot-specifique).
+- Autosuggestion FR:
+  - plus de variantes parasites (ex: "eternel:", "eternel:...")
+  - badge grammatical multi-POS (ex: "[nom, adjectif]")
+  - clic suggestion FR remplit le champ avec le lemme seul.
+- Filtre POS corrige: pour LSGFR, il s'applique aussi au MOT-COEUR recherche
+  (pas seulement aux collocants).
+- Aucune modification de logique metier pour les autres corpus (Grec/Hebreu).
+
+
+==================================================
+2) CE QUI A ETE FAIT (DETAIL TECHNIQUE COMPLET)
+==================================================
+
+2.1 Fichiers Python crees/maintiens
+
+- lemmatize_lsg.py
+  - 1ere version spaCy (sorties de base).
+
+- lemmatize_lsg_best.py
+  - version Stanza plus robuste.
+  - correction via overrides (fichier lemma_overrides.tsv).
+
+- build_tessera_legacy_from_v2.py
+  - conversion vers format parseur Tessera:
+    <W lemme_POS>forme</W>
+
+- build_lsgfr_tessera_assets.py  [IMPORTANT]
+  - genere:
+    - version_lsgfr.js
+    - strong_lsgfr.js
+  - canonicalisation GENERIQUE des lemmes:
+    - suppression bruit ponctuation debut/fin
+    - normalisation des separateurs
+    - fusion des variantes lexicales parasites
+  - calcule:
+    - p  = POS dominant (categorie Tessera)
+    - ps = liste POS significatifs (pour badge multi-POS)
+
+- patch_tessera_v9d_fr.py
+  - reapplique automatiquement les patchs FR dans Tessera_v9d.html
+  - a utiliser apres restauration d'un HTML sain.
+
+
+2.2 Fichiers de donnees/sortie FR
+
+- LSG_stanza_best_v2_lemmatized_tokens.tsv
+  - source token/lemme/POS pour stats et generation d'assets.
+
+- LSG_stanza_best_v2_tessera_legacy.txt
+  - texte FR au format balise compatible parsePassage.
+
+- version_lsgfr.js
+  - window.lsgfrjson = {...} (31102 versets)
+
+- strong_lsgfr.js
+  - window.strong_lsgfr = {...}
+  - chaque entree FR contient:
+    - g (lemme)
+    - d (label)
+    - b (forme simplifiee)
+    - p (POS dominant, ex: N, V, A...)
+    - ps (liste POS, ex: ["N","A"])
+
+- corpora_config.js
+  - corpus LSGFR present et actif:
+    - id: "LSGFR"
+    - textFile: "version_lsgfr.js?v1"
+    - dictFile: "strong_lsgfr.js?v1"
+
+
+2.3 Modifications dans Tessera_v9d.html
+
+Bloc FR principal:
+- support LSGFR avec identifiants internes F... (au lieu de G...) pour coherence FR.
+- parsePassage gere LSGFR correctement.
+- POS_LABEL mappe les tags UD vers categories Tessera.
+
+Autosuggestion FR:
+- badge base sur POS:
+  - p/ps recuperes depuis strong_lsgfr.js
+  - rendu multi-POS: ex "[nom, adjectif]"
+- pas de duplication "original - french" pour FR.
+- clic suggestion FR:
+  - champ = lemme uniquement.
+
+Correctif filtre POS (bug majeur corrige):
+- avant: filtre POS impactait surtout les collocants.
+- maintenant: pour tokens FR (lang === 'F'), le filtre POS s'applique aussi
+  au mot recherche (node/hit collection).
+- ajustement des stats internes pour coherence quand node FR + filtre POS actif.
+
+
+==================================================
+3) DECISIONS PRODUIT/ARCHI A RETENIR
+==================================================
+
+- Pas de hardcode mot-specifique.
+- Le nettoyage lexical est generique (pipeline dictionnaire).
+- Le filtre POS "global" reste l'autorite (pas de micro-filtre cache dans la suggestion).
+- Les autres corpus ne doivent pas etre impactes:
+  - le filtrage node POS additionnel est borne a t.lang === 'F'.
+
+
+==================================================
+4) COMMANDES IMPORTANTES (REBUILD / MAINTENANCE)
+==================================================
+
+4.1 Regenerer assets FR apres changement pipeline/tokens
+
+python "C:\Users\areop\Desktop\LSG - LEMM\build_lsgfr_tessera_assets.py" ^
+  --legacy "C:\Users\areop\Desktop\LSG - LEMM\LSG_stanza_best_v2_tessera_legacy.txt" ^
+  --tokens "C:\Users\areop\Desktop\LSG - LEMM\LSG_stanza_best_v2_lemmatized_tokens.tsv" ^
+  --text-out "C:\Users\areop\Desktop\LSG - LEMM\version_lsgfr.js" ^
+  --dict-out "C:\Users\areop\Desktop\LSG - LEMM\strong_lsgfr.js"
+
+4.2 Reappliquer patch FR sur HTML restaure
+
+python "C:\Users\areop\Desktop\LSG - LEMM\patch_tessera_v9d_fr.py"
+
+4.3 Verifier absence de double-encodage
+
+python -c "from pathlib import Path; b=Path(r'C:/Users/areop/Desktop/LSG - LEMM/Tessera_v9d.html').read_bytes(); print(b'\\xc3\\x83\\xc2' in b, b.count(b'\\xc3\\x83\\xc2'))"
+
+
+==================================================
+5) TESTS DE NON-REGRESSION A FAIRE AU DEMARRAGE
+==================================================
+
+UI / encodage:
+- Ouvrir Tessera_v9d.html et verifier labels FR lisibles (accents normaux).
+- Hard refresh navigateur: Ctrl+F5.
+
+Autosuggestion FR:
+- taper "eternel"
+- attendu: une entree canonique avec badge "[nom, adjectif]" (ou equivalent POS reele).
+- pas de variantes "eternel:" / "eternel:..."
+
+Filtre POS FR:
+- recherche "eternel"
+- sans filtre: ~7103 occurrences
+- filtre adjectif: nette baisse (ordre de grandeur ~383)
+- verifier que ce n'est plus egal au total.
+
+Grec/Hebreu:
+- faire une requete de controle simple
+- verifier que suggestion/recherche/collocations restent normales.
+
+
+==================================================
+6) POINTS D'ATTENTION POUR PROCHAINE SESSION
+==================================================
+
+- Ne pas utiliser des ecritures PowerShell qui relisent mal l'encodage du HTML
+  puis reecrivent en UTF-8 (risque de mojibake).
+- Preferer:
+  - scripts Python en encoding='utf-8'
+  - ou operations binaires/verifiees.
+- Si remplacement de Tessera_v9d.html:
+  1) restaurer base saine
+  2) reappliquer patch_tessera_v9d_fr.py
+  3) regenerer assets FR si besoin
+  4) hard refresh navigateur.
+
